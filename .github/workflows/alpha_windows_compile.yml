@@ -1,5 +1,5 @@
 name: Alpha Windows compilation
-run-name: Alpha Windows X1C 85812316 login and runtime fixes
+run-name: Alpha Windows X1C f8da7812 SD upload, login and runtime fixes
 on:
   push:
     branches: [build/alpha-integration-bootstrap]
@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 85812316410fac4e182a41d296407390f3861b2f
+          ref: f8da781292dc02f9729eca1a11b8a4521d16bcfe
       - name: Install runtime build dependencies
         run: |
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
@@ -58,7 +58,7 @@ jobs:
           mkdir -p runtime-artifact
           tar -czf runtime-artifact/linux-runtime.tar.gz -C tools/slicer_linux_runtime_host/runtime linux-x86_64
           cp tools/slicer_linux_runtime/rootfs/windows-wsl2-rootfs.tar runtime-artifact/
-          printf '%s\n' '85812316410fac4e182a41d296407390f3861b2f' > runtime-artifact/SOURCE_COMMIT.txt
+          printf '%s\n' 'f8da781292dc02f9729eca1a11b8a4521d16bcfe' > runtime-artifact/SOURCE_COMMIT.txt
           (cd runtime-artifact && sha256sum linux-runtime.tar.gz windows-wsl2-rootfs.tar > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
@@ -72,7 +72,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 85812316410fac4e182a41d296407390f3861b2f
+          ref: f8da781292dc02f9729eca1a11b8a4521d16bcfe
           lfs: false
       - uses: lukka/get-cmake@latest
         with:
@@ -91,7 +91,7 @@ jobs:
         shell: powershell
         run: |
           $source = (Get-Content runtime-download/SOURCE_COMMIT.txt -Raw).Trim()
-          if ($source -ne '85812316410fac4e182a41d296407390f3861b2f') { throw "Unexpected runtime source revision" }
+          if ($source -ne 'f8da781292dc02f9729eca1a11b8a4521d16bcfe') { throw "Unexpected runtime source revision" }
           $entries = @(Get-Content runtime-download/SHA256SUMS)
           if ($entries.Count -ne 2) { throw "Expected two payload checksums" }
           foreach ($line in $entries) {
@@ -123,7 +123,7 @@ jobs:
           "$($hash.Hash.ToLower())  OrcaStudio-Alpha-Integration-Test-Setup.exe" | Set-Content installer-artifact/SHA256SUMS.txt
           @"
           X1C-INTEGRATIONSTEST, GERAETEABNAHME NOCH OFFEN
-          Quellstand: 85812316410fac4e182a41d296407390f3861b2f
+          Quellstand: f8da781292dc02f9729eca1a11b8a4521d16bcfe
           Alpha-Oberflaeche und Python-Plugins enthalten.
           Experimenteller X1C-Pfad mit HTTP-, Kamera- und Dateimodul-Anbindung enthalten.
           Auswahl unter Einstellungen > Netzwerk: Experimentelle X1C-Verbindung verwenden.
@@ -175,11 +175,11 @@ jobs:
         run: |
           cd installer-artifact
           sha256sum -c SHA256SUMS.txt
-          printf '%s\n\n' 'Experimenteller Windows-Teststand. Die reale X1C-Abnahme und vollständige Funktionsprüfung stehen noch aus.' 'Quellstand: 85812316410fac4e182a41d296407390f3861b2f' > RELEASE.md
+          printf '%s\n\n' 'Experimenteller Windows-Teststand. Die reale X1C-Abnahme und vollständige Funktionsprüfung stehen noch aus.' 'Quellstand: f8da781292dc02f9729eca1a11b8a4521d16bcfe' > RELEASE.md
           cat ANLEITUNG.md >> RELEASE.md
-          tag='alpha-x1c-85812316'
+          tag='alpha-x1c-f8da7812'
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release already exists; keeping its original assets."
           else
-            gh release create "$tag" --target '85812316410fac4e182a41d296407390f3861b2f' --prerelease --latest=false --title 'OrcaStudio Alpha X1C Test 85812316' --notes-file RELEASE.md OrcaStudio-Alpha-Integration-Test-Setup.exe SHA256SUMS.txt TESTSTAND.txt ANLEITUNG.md
+            gh release create "$tag" --target 'f8da781292dc02f9729eca1a11b8a4521d16bcfe' --prerelease --latest=false --title 'OrcaStudio Alpha X1C Test f8da7812' --notes-file RELEASE.md OrcaStudio-Alpha-Integration-Test-Setup.exe SHA256SUMS.txt TESTSTAND.txt ANLEITUNG.md
           fi
