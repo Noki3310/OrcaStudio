@@ -12,6 +12,13 @@
 #include "Printer/PrinterFileSystem.h"
 #include "MsgDialog.hpp"
 #include "Widgets/ProgressDialog.hpp"
+#include <atomic>
+#include <future>
+#include <chrono>
+#include <wx/filedlg.h>
+#include <wx/filename.h>
+#include <wx/msgdlg.h>
+#include <memory>
 #include <cstddef>
 #include <algorithm>
 #include <boost/smart_ptr/shared_ptr.hpp>
@@ -135,7 +142,61 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
     m_button_management->SetToolTip(_L("Batch manage files."));
     m_button_refresh = new ::Button(m_manage_panel, _L("Refresh"));
     m_button_refresh->SetToolTip(_L("Reload file list from printer."));
-    for (auto b : {m_button_delete, m_button_download, m_button_refresh, m_button_management}) {
+    auto upload = new ::Button(m_manage_panel, "Datei hochladen");
+    upload->SetToolTip("Fertige .gcode.3mf per LAN auf die SD-Karte kopieren, ohne Druckstart.");
+    upload->Bind(wxEVT_COMMAND_BUTTON_CLICKED, [this](wxCommandEvent &) {
+        auto *agent = wxGetApp().getAgent();
+        if (!agent || !m_external || !m_sdcard_exist || m_lan_ip.empty() || m_lan_passwd.empty()) {
+            wxMessageBox("Bitte SD-Karte auswaehlen und lokale Verbindung sowie Zugangscode pruefen.", "SD-Karte", wxOK | wxICON_WARNING, this);
+            return;
+        }
+        PrintParams params{};
+        params.dev_id = m_machine;
+        params.dev_ip = m_lan_ip;
+        params.username = agent->default_lan_username();
+        params.password = m_lan_passwd;
+        params.connection_type = "lan";
+        params.use_ssl_for_ftp = true;
+        params.use_ssl_for_mqtt = true;
+        wxFileDialog pick(this, "Druckdatei auswaehlen", "", "", "Druckdatei (*.gcode.3mf)|*.gcode.3mf", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+        if (pick.ShowModal() != wxID_OK) return;
+        const wxString name = pick.GetFilename();
+        if (!name.Lower().EndsWith(".gcode.3mf")) return;
+        params.filename = std::string(pick.GetPath().utf8_str().data());
+        params.project_name = std::string(name.utf8_str().data());
+        const wxString prompt = name + " auf die SD-Karte von " + wxString::FromUTF8(params.dev_ip.c_str()) +
+            " kopieren? Eine gleichnamige Datei kann ersetzt werden. Es startet kein Druck.";
+        if (wxMessageBox(prompt, "Datei hochladen", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES) return;
+        auto percent = std::make_shared<std::atomic<int>>(-1);
+        auto cancel = std::make_shared<std::atomic<bool>>(false);
+        int result = -1;
+        try {
+            wxProgressDialog progress("SD-Karte", name, 100, this, wxPD_APP_MODAL | wxPD_CAN_ABORT | wxPD_AUTO_HIDE);
+            auto task = std::async(std::launch::async, [agent, params, percent, cancel]() mutable {
+                return agent->start_send_gcode_to_sdcard(params,
+                    [percent](int stage, int code, std::string) {
+                        if (stage == SendingPrintJobStage::PrintingStageUpload && code >= 0 && code <= 100)
+                            percent->store(code == 100 ? 99 : code);
+                    }, [cancel]() { return cancel->load(); }, nullptr);
+            });
+            while (task.wait_for(std::chrono::milliseconds(80)) != std::future_status::ready) {
+                const int n = percent->load();
+                if (!(n < 0 ? progress.Pulse() : progress.Update(n))) cancel->store(true);
+            }
+            result = task.get();
+        } catch (const std::exception &) {
+            wxMessageBox("Die Datei konnte nicht gesendet werden.", "SD-Karte", wxOK | wxICON_ERROR, this);
+            return;
+        }
+        if (auto fs = m_image_grid->GetFileSystem()) fs->ListAllFiles();
+        if (result == 0)
+            wxMessageBox("Datei gesendet. Kein Druck gestartet.", "SD-Karte", wxOK, this);
+        else if (cancel->load())
+            wxMessageBox("Upload abgebrochen. Bitte die SD-Karte auf unvollstaendige Dateien pruefen.", "SD-Karte", wxOK, this);
+        else
+            wxMessageBox(wxString::Format("Upload fehlgeschlagen (Code %d). Bitte LAN-Verbindung und SD-Karte pruefen.", result), "SD-Karte", wxOK | wxICON_ERROR, this);
+    });
+    for (auto b : {upload, m_button_delete, m_button_download, m_button_refresh, m_button_management}) {
         b->SetFont(Label::Body_12);
         b->SetCornerRadius(12);
         b->SetPaddingSize({10, 6});
@@ -156,6 +217,7 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
     manage_sizer->AddStretchSpacer(1);
     manage_sizer->Add(m_button_download, 0, wxALIGN_CENTER_VERTICAL)->Show(false);
     manage_sizer->Add(m_button_delete, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 24)->Show(false);
+    manage_sizer->Add(upload, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
     manage_sizer->Add(m_button_refresh, 0, wxALIGN_CENTER_VERTICAL);
     manage_sizer->Add(m_button_management, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 24);
     m_manage_panel->SetSizer(manage_sizer);
