@@ -369,7 +369,9 @@ RpcBinaryReply RpcClient::request_impl(const std::string& method, const nlohmann
     }
 
     std::unique_lock<std::mutex> plock(pending->mutex);
-    const auto timeout = method == "runtime.handshake" ? std::chrono::seconds(30) : std::chrono::hours(2);
+    const bool status_query = method == "net.is_server_connected" || method == "net.is_user_login";
+    const auto timeout = status_query ? std::chrono::seconds(4) :
+        method == "runtime.handshake" ? std::chrono::seconds(30) : std::chrono::hours(2);
     if (!pending->cv.wait_for(plock, timeout, [&] { return pending->ready; })) {
         plock.unlock();
         const std::string error = "Linux runtime request timed out: " + method;
@@ -377,6 +379,7 @@ RpcBinaryReply RpcClient::request_impl(const std::string& method, const nlohmann
             std::lock_guard<std::mutex> lock(m_state_mutex);
             m_pending.erase(id);
             m_last_error = error;
+            if (status_query) return {make_error_payload(error), {}};
             m_handshake_ok = false;
             m_reader_failed = true;
         }

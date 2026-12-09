@@ -5030,7 +5030,7 @@ void GUI_App::ShowUserLogin(bool show, const std::string& provider)
             delete login_dlg;
             auto cloud_agent = m_agent->get_cloud_agent(provider);
             login_dlg        = new ZUserLogin(cloud_agent);
-            login_dlg->ShowModal();
+            login_dlg->run();
         } catch (std::exception &) {
             ;
         }

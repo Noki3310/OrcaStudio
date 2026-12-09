@@ -1,5 +1,6 @@
 #include "WebUserLoginDialog.hpp"
 #include "slic3r/Utils/BBLNetworkPlugin.hpp"
+#include <wx/display.h>
 #include <chrono>
 #include <thread>
 
@@ -144,7 +145,7 @@ int ZUserLogin::ensure_loopback_port()
 }
 
 ZUserLogin::ZUserLogin(std::shared_ptr<ICloudServiceAgent> cloud_agent)
-    : wxDialog((wxWindow*) (wxGetApp().mainframe), wxID_ANY, "OrcaSlicer"), m_cloud_agent(cloud_agent)
+    : wxDialog((wxWindow*) (wxGetApp().mainframe), wxID_ANY, "OrcaSlicer", wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER), m_cloud_agent(cloud_agent)
 {
     SetBackgroundColour(*wxWHITE);
 
@@ -305,7 +306,12 @@ ZUserLogin::ZUserLogin(std::shared_ptr<ICloudServiceAgent> cloud_agent)
             auto* sizer = new wxBoxSizer(wxVERTICAL);
             sizer->Add(m_browser, 1, wxEXPAND);
             SetSizer(sizer);
-            sizer->SetSizeHints(this);
+            const wxSize area = wxDisplay(GetParent()).GetClientArea().GetSize();
+            pSize.DecTo(area);
+            wxSize minimum = FromDIP(wxSize(360, 420));
+            minimum.DecTo(pSize);
+            SetMinSize(minimum);
+            SetSize(pSize);
             m_browser->Show();
             Layout();
             CallAfter([this] {
@@ -392,7 +398,7 @@ void ZUserLogin::OnTimer(wxTimerEvent &event) {
 
 bool ZUserLogin::run() {
     if (!m_browser)
-        return false;
+        return ShowModal() == wxID_OK;
     m_timer = new wxTimer(this, NETWORK_OFFLINE_TIMER_ID);
     m_timer->Start(m_linux_auth ? 500 : 8000, true);
 
@@ -780,7 +786,7 @@ void ZUserLogin::OnError(wxWebViewEvent &evt)
 
     if( evt.GetInt()==wxWEBVIEW_NAV_ERR_CONNECTION )
     {
-        if(m_timer!=NULL)
+        if (!m_linux_auth && m_timer != nullptr)
             m_timer->Stop();
 
         if (m_networkOk==false)

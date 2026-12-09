@@ -502,6 +502,18 @@ if (-not $SkipCopyToComponentDir) {
         }
     }
 
+    # Include loader and other runtime files missed by the lib*.so filter.
+    foreach ($line in Get-Content -LiteralPath (Join-Path $PackageDir 'runtime-files.sha256')) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        if ($line -notmatch '^[a-f0-9]{64}  ([A-Za-z0-9_+.-]+)$') { throw "Invalid runtime entry: $line" }
+        $leaf = $Matches[1]
+        if ($leaf.EndsWith('.')) { throw "Invalid runtime filename" }
+        $dest = Join-Path $ComponentDir $leaf
+        if (!(Test-Path -LiteralPath $dest -PathType Leaf)) {
+            Copy-Item -LiteralPath (Join-Path $PackageDir $leaf) -Destination $dest
+        }
+    }
+
     $legacyRuntimeDir = Join-Path $ComponentDir 'slicer_linux_runtime_host.runtime'
     if (Test-Path $legacyRuntimeDir) {
         Remove-Item -Recurse -Force $legacyRuntimeDir
