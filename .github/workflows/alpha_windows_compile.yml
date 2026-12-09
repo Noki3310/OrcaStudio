@@ -1,4 +1,5 @@
 name: Alpha Windows compilation
+run-name: Alpha Windows X1C 85812316 login and runtime fixes
 on:
   push:
     branches: [build/alpha-integration-bootstrap]
