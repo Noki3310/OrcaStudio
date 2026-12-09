@@ -1,5 +1,5 @@
 name: Alpha Windows compilation
-run-name: Alpha Windows X1C f8da7812 SD upload, login and runtime fixes
+run-name: Alpha Windows X1C run ${{ github.run_number }} (f8da7812) SD upload, login and runtime fixes
 on:
   push:
     branches: [build/alpha-integration-bootstrap]
