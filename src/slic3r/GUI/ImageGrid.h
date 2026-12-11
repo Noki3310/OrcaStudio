@@ -17,7 +17,6 @@
 #include <wx/gdicmn.h>
 #include <wx/colour.h>
 #include <wx/window.h>
-#include <wx/timer.h>
 #include <wx/arrstr.h>
 #include <boost/shared_ptr.hpp>
 
@@ -73,6 +72,10 @@ protected:
     void UpdateLayout();
 
     void UpdateFocusRange();
+    int pageHeight() const;
+    void scrollTo(int position);
+    void scrollWindow(wxScrollWinEvent &event);
+    void keyDown(wxKeyEvent &event);
 
     std::pair<int, size_t> HitTest(wxPoint const &pt);
 
@@ -130,7 +133,6 @@ private:
     bool m_hovered = false;
     bool m_pressed = false;
 
-    wxTimer m_timer;
     wxBitmap m_title_mask;
     wxBitmap m_border_mask;
     wxBitmap m_buttons_background;
@@ -150,9 +152,9 @@ private:
     int     m_hit_type = HIT_NONE;
     size_t  m_hit_item = size_t(-1);
 
-    int m_scroll_offset = 0;
-    int m_row_offset = 0; // 1/4 row height
-    int m_row_count = 0; // 1/4 row height
+    int m_scroll_offset = 0; // pixels below the fixed date header
+    int m_scroll_max = 0;
+    int m_wheel_remainder = 0;
     int m_col_count = 1;
     wxSize m_cell_size;
     wxSize m_border_size;

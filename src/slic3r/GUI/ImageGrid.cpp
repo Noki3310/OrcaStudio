@@ -23,7 +23,7 @@
 #include <boost/log/trivial.hpp>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
-#include <wx/timer.h>
+#include <wx/defs.h>
 #include <wx/string.h>
 #include <wx/image.h>
 #include <wx/dcmemory.h>
@@ -36,6 +36,8 @@ EVT_MOTION(Slic3r::GUI::ImageGrid::mouseMoved)
 EVT_ENTER_WINDOW(Slic3r::GUI::ImageGrid::mouseEnterWindow)
 EVT_LEAVE_WINDOW(Slic3r::GUI::ImageGrid::mouseLeaveWindow)
 EVT_MOUSEWHEEL(Slic3r::GUI::ImageGrid::mouseWheelMoved)
+EVT_SCROLLWIN(Slic3r::GUI::ImageGrid::scrollWindow)
+EVT_KEY_DOWN(Slic3r::GUI::ImageGrid::keyDown)
 EVT_LEFT_DOWN(Slic3r::GUI::ImageGrid::mouseDown)
 EVT_LEFT_UP(Slic3r::GUI::ImageGrid::mouseReleased)
 EVT_SIZE(Slic3r::GUI::ImageGrid::resize)
@@ -51,7 +53,7 @@ namespace GUI {
 static constexpr int SHADOW_WIDTH = 3;
 
 ImageGrid::ImageGrid(wxWindow * parent)
-    : wxWindow(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize)
+    : wxWindow(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxWANTS_CHARS)
     , m_buttonBackgroundColor(StateColor(
             std::make_pair(*wxWHITE, (int) StateColor::Pressed),
             std::make_pair(*wxRED, (int) StateColor::Normal)))
@@ -70,7 +72,7 @@ ImageGrid::ImageGrid(wxWindow * parent)
     SetBackgroundColour(0xEEEEEE);
     SetFont(Label::Head_20);
 
-    m_timer.Bind(wxEVT_TIMER, [this](auto & e) { Refresh(); });
+    SetScrollbar(wxVERTICAL, 0, 1, 1);
     Rescale();
 }
 
@@ -89,11 +91,14 @@ void ImageGrid::SetFileSystem(boost::shared_ptr<PrinterFileSystem> file_sys)
         m_file_sys->Bind(EVT_THUMBNAIL, &ImageGrid::changedEvent, this);
         m_file_sys->Bind(EVT_DOWNLOAD, &ImageGrid::changedEvent, this);
     }
-    m_row_count = 0;
     m_col_count = 1;
-    m_row_offset = 0;
-    m_scroll_offset = 0;
-    UpdateFileSystem();
+    m_scroll_offset = m_scroll_max = m_wheel_remainder = 0;
+    if (m_file_sys)
+        UpdateFileSystem();
+    else {
+        SetScrollbar(wxVERTICAL, 0, 1, 1);
+        Refresh();
+    }
 }
 
 void ImageGrid::SetStatus(ScalableBitmap const & icon, wxString const &msg)
@@ -120,18 +125,11 @@ void Slic3r::GUI::ImageGrid::SetGroupMode(int mode)
         m_file_sys->SetGroupMode((PrinterFileSystem::GroupMode) mode);
         return;
     }
-    wxSize size = GetClientSize();
-    int index = (m_row_offset + 1 < m_row_count || m_row_count == 0) 
-        ? m_row_offset / 4 * m_col_count 
-        : ((m_file_sys->GetCount() + m_col_count - 1) / m_col_count - (size.y + m_border_size.GetHeight() - 1) / m_cell_size.GetHeight()) * m_col_count;
-    auto & file = m_file_sys->GetFile(index);
+    wxPoint off;
+    const auto first_time = m_file_sys->GetFile(firstItem(GetClientSize(), off)).time;
     m_file_sys->SetGroupMode((PrinterFileSystem::GroupMode) mode);
-    index = m_file_sys->GetIndexAtTime(file.time);
-    // UpdateFileSystem(); call by changed event
-    m_row_offset = index / m_col_count * 4;
-    if (m_row_offset >= m_row_count)
-        m_row_offset = m_row_count == 0 ? 0 : m_row_count - 1;
-    m_scroll_offset = 0;
+    const auto index = m_file_sys->GetIndexAtTime(first_time);
+    scrollTo(int(index / m_col_count) * m_cell_size.y);
 }
 
 void Slic3r::GUI::ImageGrid::SetSelecting(bool selecting)
@@ -174,12 +172,7 @@ void Slic3r::GUI::ImageGrid::Select(size_t index)
         return;
     }
     index = m_file_sys->EnterSubGroup(index);
-    // UpdateFileSystem(); call by changed event
-    m_row_offset = index / m_col_count * 4;
-    if (m_row_offset >= m_row_count)
-        m_row_offset = m_row_count == 0 ? 0 : m_row_count - 1;
-    m_scroll_offset = 0;
-    Refresh();
+    scrollTo(int(index / m_col_count) * m_cell_size.y);
 }
 
 void Slic3r::GUI::ImageGrid::DoAction(size_t index, int action)
@@ -227,14 +220,16 @@ void ImageGrid::UpdateLayout()
     int cell_height = m_cell_size.GetHeight();
     int ncol = (size.GetWidth() - cell_width + m_border_size.GetWidth()) / cell_width;
     if (ncol <= 0) ncol = 1;
-    int total_height = (m_file_sys->GetCount() + ncol - 1) / ncol * cell_height + cell_height - m_border_size.GetHeight();
-    int nrow = (total_height - size.GetHeight() + cell_height / 4 - 1) / (cell_height / 4);
-    m_row_offset = m_row_offset * m_col_count / ncol;
-    m_col_count = ncol;
-    m_row_count = nrow > 0 ? nrow + 1 : 0;
-    if (m_row_offset >= m_row_count)
-        m_row_offset = m_row_count == 0 ? 0 : m_row_count - 1;
-    m_scroll_offset = 0;
+    const int rows = int((m_file_sys->GetCount() + ncol - 1) / ncol);
+    const int height = rows ? rows * cell_height + cell_height - m_border_size.y : 0;
+    const int page = std::max(1, size.y);
+    m_scroll_max = std::max(0, height - page);
+    if (ncol != m_col_count) {
+        const int first = m_scroll_offset / cell_height * m_col_count;
+        m_scroll_offset = first / ncol * cell_height + m_scroll_offset % cell_height;
+        m_col_count = ncol;
+    }
+    m_scroll_offset = std::min(m_scroll_offset, m_scroll_max);
     // create mask
     if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE) {
         title_mask_size.x = (m_col_count - 1) * m_cell_size.GetWidth() + m_border_size.GetWidth();
@@ -246,6 +241,8 @@ void ImageGrid::UpdateLayout()
         m_title_mask = createAlphaBitmap(title_mask_size, 0x6f6f6f, 255, 0);
     if (!m_border_mask.IsOk() || m_border_mask.GetSize() != m_border_size)
         m_border_mask = createShadowBorder(m_border_size, StateColor::darkModeColorFor(0xEEEEEE), em_unit(this), 3);
+    // Set this after the masks: showing a scrollbar can synchronously resize the grid.
+    SetScrollbar(wxVERTICAL, m_scroll_offset, page, page + m_scroll_max);
     UpdateFocusRange();
     Refresh();
 }
@@ -274,6 +271,8 @@ std::pair<int, size_t> Slic3r::GUI::ImageGrid::HitTest(wxPoint const &pt)
             return {HIT_STATUS, 0};
         return {HIT_NONE, -1};
     }
+    if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE && pt.y < m_title_mask.GetHeight())
+        return {HIT_NONE, -1};
     wxPoint off;
     size_t index = firstItem(size, off);
     off          = pt - off;
@@ -387,20 +386,83 @@ void ImageGrid::resize(wxSizeEvent& event)
     UpdateLayout();
 }
 
-void ImageGrid::mouseWheelMoved(wxMouseEvent &event)
+int ImageGrid::pageHeight() const
 {
-    auto delta = -event.GetWheelRotation();
-    m_scroll_offset += delta * 4;
-    delta = m_scroll_offset / m_cell_size.GetHeight();
-    m_row_offset += delta;
-    if (m_row_offset < 0)
-        m_row_offset = 0;
-    else if (m_row_offset >= m_row_count)
-        m_row_offset = m_row_count == 0 ? 0 : m_row_count - 1;
-    m_scroll_offset -= delta * m_cell_size.GetHeight();
-    m_timer.StartOnce(4000); // Show position bar
+    const int header = m_file_sys && m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE
+        ? m_title_mask.GetHeight() : 0;
+    return std::max(1, GetClientSize().y - header);
+}
+
+void ImageGrid::scrollTo(int position)
+{
+    position = std::clamp(position, 0, m_scroll_max);
+    if (position == m_scroll_offset)
+        return;
+
+    m_scroll_offset = position;
+    SetScrollPos(wxVERTICAL, position);
+    m_pressed = false;
+    m_hit_type = HIT_NONE;
+    m_hit_item = size_t(-1);
+    SetToolTip({});
     UpdateFocusRange();
     Refresh();
+}
+
+void ImageGrid::scrollWindow(wxScrollWinEvent &event)
+{
+    if (event.GetOrientation() != wxVERTICAL) {
+        event.Skip();
+        return;
+    }
+    const auto type = event.GetEventType();
+    const int line = std::max(1, m_cell_size.y / 4);
+    if (type == wxEVT_SCROLLWIN_TOP)
+        scrollTo(0);
+    else if (type == wxEVT_SCROLLWIN_BOTTOM)
+        scrollTo(m_scroll_max);
+    else if (type == wxEVT_SCROLLWIN_LINEUP)
+        scrollTo(m_scroll_offset - line);
+    else if (type == wxEVT_SCROLLWIN_LINEDOWN)
+        scrollTo(m_scroll_offset + line);
+    else if (type == wxEVT_SCROLLWIN_PAGEUP)
+        scrollTo(m_scroll_offset - pageHeight());
+    else if (type == wxEVT_SCROLLWIN_PAGEDOWN)
+        scrollTo(m_scroll_offset + pageHeight());
+    else if (type == wxEVT_SCROLLWIN_THUMBTRACK || type == wxEVT_SCROLLWIN_THUMBRELEASE)
+        scrollTo(event.GetPosition());
+    else
+        event.Skip();
+}
+
+void ImageGrid::keyDown(wxKeyEvent &event)
+{
+    if (event.HasAnyModifiers() || !m_scroll_max) {
+        event.Skip();
+        return;
+    }
+    switch (event.GetKeyCode()) {
+    case WXK_HOME:     scrollTo(0); break;
+    case WXK_END:      scrollTo(m_scroll_max); break;
+    case WXK_PAGEUP:   scrollTo(m_scroll_offset - pageHeight()); break;
+    case WXK_PAGEDOWN: scrollTo(m_scroll_offset + pageHeight()); break;
+    case WXK_UP:       scrollTo(m_scroll_offset - m_cell_size.y / 4); break;
+    case WXK_DOWN:     scrollTo(m_scroll_offset + m_cell_size.y / 4); break;
+    default:           event.Skip(); break;
+    }
+}
+
+void ImageGrid::mouseWheelMoved(wxMouseEvent &event)
+{
+    const int delta = event.GetWheelDelta();
+    if (!m_scroll_max || event.GetWheelAxis() != wxMOUSE_WHEEL_VERTICAL || delta <= 0) {
+        event.Skip();
+        return;
+    }
+    const int step = event.IsPageScroll() ? pageHeight() : std::max(1, m_cell_size.y / 2);
+    m_wheel_remainder += event.GetWheelRotation() * step;
+    scrollTo(m_scroll_offset - m_wheel_remainder / delta);
+    m_wheel_remainder %= delta;
 }
 
 void Slic3r::GUI::ImageGrid::changedEvent(wxCommandEvent& evt)
@@ -430,20 +492,13 @@ void ImageGrid::paintEvent(wxPaintEvent& evt)
 
 size_t Slic3r::GUI::ImageGrid::firstItem(wxSize const &size, wxPoint &off)
 {
-    int size_y = size.y;
-    if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE)
-        size_y -= m_title_mask.GetHeight();
-    int offx  = (size.x - (m_col_count - 1) * m_cell_size.GetWidth() - m_border_size.GetWidth()) / 2;
-    int offy  = (m_row_offset + 1 < m_row_count || m_row_count == 0) ?
-                    m_cell_size.GetHeight() - m_border_size.GetHeight() - m_row_offset * m_cell_size.GetHeight() / 4 + m_row_offset / 4 * m_cell_size.GetHeight() :
-                    size_y - (size_y + m_border_size.GetHeight() - 1) / m_cell_size.GetHeight() * m_cell_size.GetHeight();
-    int index = (m_row_offset + 1 < m_row_count || m_row_count == 0) ?
-                    m_row_offset / 4 * m_col_count :
-                    ((m_file_sys->GetCount() + m_col_count - 1) / m_col_count - (size_y + m_border_size.GetHeight() - 1) / m_cell_size.GetHeight()) * m_col_count;
-    if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE)
-        offy += m_title_mask.GetHeight();
-    off = wxPoint{offx, offy};
-    return index;
+    const int header = m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE ? m_title_mask.GetHeight() : 0;
+    const int gap = m_cell_size.y - m_border_size.y;
+    const int rows = int((m_file_sys->GetCount() + m_col_count - 1) / m_col_count);
+    const int row = std::min(m_scroll_offset / m_cell_size.y, std::max(0, rows - 1));
+    off.x = (size.x - (m_col_count - 1) * m_cell_size.x - m_border_size.x) / 2;
+    off.y = header + gap + row * m_cell_size.y - m_scroll_offset;
+    return size_t(row) * m_col_count;
 }
 
 wxBitmap Slic3r::GUI::ImageGrid::createAlphaBitmap(wxSize size, wxColour color, int alpha1, int alpha2)
@@ -588,7 +643,7 @@ void ImageGrid::render(wxDC& dc)
         off.y += m_cell_size.GetHeight();
     }
     // Draw floating date range for non-group list
-    if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE && m_file_sys->GetCount() > 0) {
+    if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE && end > start) {
         //dc.DrawBitmap(m_title_mask, {off.x, 0});
         dc.DrawRectangle({off.x, 0}, m_title_mask.GetSize());
         auto & file1 = m_file_sys->GetFile(start);
@@ -602,17 +657,6 @@ void ImageGrid::render(wxDC& dc)
     // Draw bottom background
     if (off.y < size.y)
         dc.DrawRectangle({off.x, off.y, size.x - off.x * 2, size.y - off.y});
-    // Draw position bar
-    if (m_timer.IsRunning()) {
-        int total_height = (m_file_sys->GetCount() + m_col_count - 1) / m_col_count * m_cell_size.GetHeight() + m_cell_size.GetHeight() - m_border_size.GetHeight();
-        if (total_height > size.y) {
-            int offset = (m_row_offset + 1 < m_row_count || m_row_count == 0) ? m_row_offset * (m_cell_size.GetHeight() / 4) : total_height - size.y;
-            wxRect rect = {size.x - 16, offset * size.y / total_height, 8,
-                size.y * size.y / total_height};
-            dc.SetBrush(wxBrush(*wxLIGHT_GREY));
-            dc.DrawRoundedRectangle(rect, 4);
-        }
-    }
 }
 
 void Slic3r::GUI::ImageGrid::renderContent1(wxDC &dc, wxPoint const &pt, int index, bool hit)
